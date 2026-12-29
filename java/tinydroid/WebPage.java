@@ -232,12 +232,16 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
     void wide() { if (ready) size(); }
     /** An Android that says what it is: the name of the device, and the version of the engine that is really there. */
     void agent() {
+        String mode = Web.uaMode();
+        if ("native".equals(mode)) return; // the real Chrome here says what it is
         String a = s.agent(), full = WebEngine.version(), v1 = full.substring(0, Math.max(0, full.indexOf('.')));
-        JSONObject meta = !a.contains("Chrome/" + v1 + ".") ? null : o("platform", "Android", "platformVersion", Build.VERSION.RELEASE + ".0.0", "architecture", "", "model", Build.MODEL, "mobile", true, "bitness", "", "wow64", false,
-            "brands", l(o("brand", "Android WebView", "version", v1), o("brand", "Chromium", "version", v1), o("brand", "Not/A)Brand", "version", "8")),
-            "fullVersionList", l(o("brand", "Android WebView", "version", full), o("brand", "Chromium", "version", full), o("brand", "Not/A)Brand", "version", "8.0.0.0")));
+        boolean android = !"firefox".equals(mode);
+        String brand = "webview".equals(mode) ? "Android WebView" : "Google Chrome";
+        JSONObject meta = !android || !a.contains("Chrome/" + v1 + ".") ? null : o("platform", "Android", "platformVersion", Build.VERSION.RELEASE + ".0.0", "architecture", "", "model", "Pixel 5", "mobile", true, "bitness", "", "wow64", false,
+            "brands", l(o("brand", brand, "version", v1), o("brand", "Chromium", "version", v1), o("brand", "Not/A)Brand", "version", "8")),
+            "fullVersionList", l(o("brand", brand, "version", full), o("brand", "Chromium", "version", full), o("brand", "Not/A)Brand", "version", "8.0.0.0")));
         String lang = v.getResources().getConfiguration().getLocales().toLanguageTags();
-        if (ready) say("Emulation.setUserAgentOverride", o("userAgent", a, "acceptLanguage", lang, "platform", "Linux aarch64", "userAgentMetadata", meta), null);
+        if (ready) say("Emulation.setUserAgentOverride", o("userAgent", a, "acceptLanguage", lang, "platform", android ? "Linux aarch64" : "Win32", "userAgentMetadata", meta), null);
     }
     void scripts(boolean on) { if (ready) say("Emulation.setScriptExecutionDisabled", o("value", !on), null); }
 

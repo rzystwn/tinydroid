@@ -26,9 +26,9 @@ fn edge() -> bool { static E: std::sync::OnceLock<bool> = std::sync::OnceLock::n
 
 /// What makes it small: no processes for graphics and none in reserve, one for all pages of a site, nothing that goes on in the background,
 /// hardly a cache on the disk. Nothing of what keeps pages in their place is switched off.
-const THRIFT: &[&str] = &["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--in-process-gpu", "--disable-gpu", "--renderer-process-limit=1", "--enable-low-end-device-mode",
+const THRIFT: &[&str] = &["--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--in-process-gpu", "--disable-gpu", "--renderer-process-limit=1", "--enable-low-end-device-mode",
     "--disable-extensions", "--disable-default-apps", "--disable-component-extensions-with-background-pages", "--disable-background-networking", "--disable-component-update", "--disable-domain-reliability", "--disable-breakpad", "--disable-sync", "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings",
-    "--disk-cache-size=1048576", "--media-cache-size=1048576", "--disable-gpu-shader-disk-cache", "--hide-scrollbars", /* a finger that goes to the right is no wish to go back */ "--overscroll-history-navigation=0", /* a finger that comes just after the first picture counts */ "--allow-pre-commit-input", "--password-store=basic", "--use-mock-keychain", "--disable-notifications"];
+    "--disk-cache-size=1048576", "--media-cache-size=1048576", "--disable-gpu-shader-disk-cache", "--hide-scrollbars", /* a finger that goes to the right is no wish to go back */ "--overscroll-history-navigation=0", /* a finger that comes just after the first picture counts */ "--allow-pre-commit-input", "--password-store=basic", "--use-mock-keychain", "--disable-blink-features=AutomationControlled"];
 const OFF: &str = "--disable-features=BackForwardCache,OverscrollHistoryNavigation,SpareRendererForSitePerProcess,Translate,OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,OptimizationTargetPrediction,GlobalMediaControls,AudioServiceOutOfProcess";
 fn start(dir: &str, scale: &str) -> Result<Web, String> {
     let exe = browser::find().ok_or("no browser here: Chrome or Chromium would do (TINYDROID_BROWSER=/path/to/it)")?;
@@ -40,7 +40,14 @@ fn start(dir: &str, scale: &str) -> Result<Web, String> {
     // page meanwhile. No passwords are kept.
     let prefs = format!("{dir}/Default/Preferences");
     if std::fs::metadata(&prefs).is_err() { let _ = std::fs::create_dir_all(format!("{dir}/Default")); let _ = std::fs::write(&prefs, "{\"credentials_enable_service\":false,\"credentials_enable_autosignin\":false,\"profile\":{\"password_manager_enabled\":false,\"password_manager_leak_detection\":false},\"autofill\":{\"profile_enabled\":false,\"credit_card_enabled\":false},\"translate\":{\"enabled\":false}}"); }
-    let mut a: Vec<String> = THRIFT.iter().map(|x| x.to_string()).collect();
+    let headless = if cfg!(windows) { std::env::var_os("TINYDROID_WEB_HEADLESS").is_some() } else { std::env::var_os("TINYDROID_WEB_HEADED").is_none() };
+    let mut a: Vec<String> = Vec::new();
+    if headless { a.push("--headless=new".to_string()); }
+    else {
+        // A page that a person may sign in on needs a real window: headless Chrome is refused by Google.
+        a.extend(["--window-size=560,980".to_string(), "--window-position=40,40".to_string()]);
+    }
+    a.extend(THRIFT.iter().map(|x| x.to_string()));
     a.push(format!("{OFF}{}", browser::OFF));
     browser::more(&mut a);
     a.extend([format!("--user-data-dir={dir}"), format!("--lang={}", t.lang), format!("--force-device-scale-factor={scale}")]);
@@ -153,6 +160,7 @@ impl Web {
 }
 /// Do what tinydroid.WebEngine wants: open SCALE FOLDER, page N, send N MESSAGE, place N .., shut N, quit; "there": is there a browser at all?
 pub fn tell(c: &str) -> bool {
+    if c == "windows" { return cfg!(windows); }
     #[cfg(windows)]
     if edge() { return crate::os::web::tell(c); }
     let (k, v) = c.split_once(' ').unwrap_or((c, ""));

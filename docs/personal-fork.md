@@ -132,13 +132,25 @@ How it works in this single-process runtime:
   a stub `rollback` service avoids Play Store's "Android is missing rollback service" crash.
 - `Compat.java` supplies the disabled compat changes for each target SDK to `bindApplication`.
 - The Play Store sign-in flow reaches GMS `PreAddAccountActivity`/`MinuteMaidActivity` and renders
-  `accounts.google.com/v3/signin/identifier` in WebView. Automated tests have not completed an
-  actual account login, Play Store app install, or third-party Google Sign-In because they
-  need real Google credentials/2FA.
+  `accounts.google.com/v3/signin/identifier` in WebView. On Windows the web engine runs a real
+  headed Chrome/Chromium and presents an Android Chrome (not `; wv)` WebView) profile; with a
+  non-existent account Google answers "Couldn't find this account" instead of the old
+  "This browser or app may not be secure" block. An actual account login with password/2FA,
+  Play Store app install, and third-party Google Sign-In still need real credentials and have not
+  been automated.
 
-WebView pages need Chrome/Chromium on the Linux machine. When running Tinydroid as root
-(for example the root user of WSL2), Chrome refuses to start without `--no-sandbox`; either
-run Tinydroid as a normal user or point `TINYDROID_BROWSER` at a wrapper script:
+WebView pages need Chrome/Chromium on Linux. On Windows the generic engine launches a visible
+Chrome/Chromium window (`--headless=new` is only used with `TINYDROID_WEB_HEADLESS=1`); this is
+deliberate, because Google rejects headless/embedded browser sign-ins. The page user agent is
+controlled by `TINYDROID_WEB_UA`: `chrome` (default on Windows: mobile Chrome without `wv`, with a
+Pixel 5 profile), `webview` (old Android WebView UA, default on Linux/WSL), `native` (no UA
+override, real desktop Chrome) or `firefox`. On Linux `TINYDROID_WEB_HEADED=1` runs Chrome headed
+instead of headless (requires a display). `TINYDROID_BROWSER=edge` selects WebView2 on Windows
+when using the normal window, and `TINYDROID_BROWSER=/path/to/wrapper` selects another browser.
+
+When running Tinydroid as root (for example the root user of WSL2), Chrome refuses to start
+without `--no-sandbox`; either run Tinydroid as a normal user or point `TINYDROID_BROWSER` at a
+wrapper script:
 
 ```sh
 #!/bin/sh

@@ -22,6 +22,8 @@ final class WebEngine {
 
     /** Is it running? Are pages windows that lie over ours, instead of pictures? (Only with WebView2: host/src/win/web.rs) */
     static boolean up, own;
+    private static int win;
+    static boolean windows() { if (win == 0) win = tell("windows") ? 1 : 2; return win == 1; }
     private static int ids, count;
     private static final SparseArray<Done> waits = new SparseArray<>();
     static final SparseArray<WebPage> pages = new SparseArray<>();

@@ -17,7 +17,18 @@ public abstract class Web implements WebViewFactoryProvider {
     /** Called by the runtime in place of WebViewFactory.getProvider. */
     static WebViewFactoryProvider get() { if (me == null) me = Sys.implement(Web.class); return me; }
     /** The name of the browser: an Android WebView on a device called Tinydroid, with the version of the engine that is there */
-    static String agent() { String v = WebEngine.version(); return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; " + Build.MODEL + " Build/" + Build.ID + "; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/" + v + " Mobile Safari/537.36"; }
+    /** Android WebView's user agent, or the mode chosen in TINYDROID_WEB_UA for pages that refuse embedded WebViews. */
+    static String agent() {
+        String v = WebEngine.version(), m = uaMode();
+        if ("native".equals(m)) return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + v + " Safari/537.36";
+        if ("firefox".equals(m)) return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0";
+        return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + "; Pixel 5 Build/RQ3A.211001.001" + ("webview".equals(m) ? "; wv" : "") + ") AppleWebKit/537.36 (KHTML, like Gecko) " + ("webview".equals(m) ? "Version/4.0 " : "") + "Chrome/" + v + " Mobile Safari/537.36";
+    }
+    static String uaMode() {
+        String m = System.getenv("TINYDROID_WEB_UA");
+        if (m == null || m.isEmpty()) m = WebEngine.windows() ? "chrome" : "webview";
+        return m;
+    }
     private Statics st; private WebIconDatabase ic; private WebStorage ws; private WebViewDatabase db; private GeolocationPermissions geo; private ServiceWorkerController sw; private TracingController tr;
     public Statics getStatics() { if (st == null) st = Sys.implement(St.class); return st; }
     public WebViewProvider createWebView(WebView v, WebView.PrivateAccess p) { WebPage w = Sys.implement(WebPage.class); w.v = v; w.p = p; w.s = Sys.implement(Set.class); w.s.page = w; w.s.files = Pm.get().app.applicationInfo.targetSdkVersion < 30; return w; }
