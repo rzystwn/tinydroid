@@ -76,27 +76,56 @@ public final class Boot {
         Looper.loop();
     }
 
+    private static final java.util.HashMap<String, Thread> MAKING = new java.util.HashMap<>();
+    private static final java.util.HashMap<String, java.util.ArrayList<Runnable>> WAITING = new java.util.HashMap<>();
+    /** Is the Application of this package being made right now (on any thread)? */
+    static boolean beingMade(String pkg) { synchronized (MAKING) { return MAKING.containsKey(pkg); } }
+    /** Runs r when the Application of pkg is no longer being made: now if it is ready, else as soon as it is. */
+    static void whenReady(String pkg, Runnable r) {
+        synchronized (MAKING) {
+            if (MAKING.containsKey(pkg)) { WAITING.computeIfAbsent(pkg, k -> new java.util.ArrayList<>()).add(r); return; }
+        }
+        r.run();
+    }
     /** Pages and services of other packages (ours, "android") run in the process of the app. Their Application is made here, before LoadedApk.makeApplication would do it: that also takes
      * their rules for the network for those of the process. If the app has rules for some domains it ended there, and otherwise it was left without its own: which certificates it trusts, and its pins. */
     static void beside(android.content.pm.ApplicationInfo i) {
-        if (i.packageName.equals(Pm.get().app.packageName)) return;
+        if (i == null || i.packageName.equals(Pm.get().app.packageName)) return;
+        synchronized (MAKING) {
+            Thread owner = MAKING.get(i.packageName);
+            if (owner == Thread.currentThread()) return;
+            while (owner != null) {
+                try { MAKING.wait(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                owner = MAKING.get(i.packageName);
+            }
+            MAKING.put(i.packageName, Thread.currentThread());
+        }
+        java.util.ArrayList<Runnable> run = null;
         try {
             Object k = thread.getPackageInfoNoCheck(i, Am.compat());
             java.lang.reflect.Field f = k.getClass().getDeclaredField("mApplication");
             f.setAccessible(true);
-            if (f.get(k) != null) return;
-            Class<?> x = Class.forName("android.app.ContextImpl");
-            java.lang.reflect.Method m = x.getDeclaredMethod("createAppContext", ActivityThread.class, k.getClass()), o = x.getDeclaredMethod("setOuterContext", android.content.Context.class);
-            m.setAccessible(true); o.setAccessible(true);
-            android.content.Context c = (android.content.Context) m.invoke(null, thread, k);
-            android.app.Application a = android.app.Instrumentation.newApplication(android.app.Application.class, c);
-            o.invoke(c, a);
-            // (this list also keeps `k`, which the thread itself holds only weakly)
-            java.lang.reflect.Field l = ActivityThread.class.getDeclaredField("mAllApplications");
-            l.setAccessible(true);
-            ((java.util.ArrayList<android.app.Application>) l.get(thread)).add(a);
-            f.set(k, a);
-        } catch (Exception e) { android.util.Log.w("tinydroid", "a page of " + i.packageName, e); }
+            if (f.get(k) == null) {
+                Class<?> x = Class.forName("android.app.ContextImpl");
+                java.lang.reflect.Method m = x.getDeclaredMethod("createAppContext", ActivityThread.class, k.getClass()), o = x.getDeclaredMethod("setOuterContext", android.content.Context.class);
+                m.setAccessible(true); o.setAccessible(true);
+                android.content.Context c = (android.content.Context) m.invoke(null, thread, k);
+                ClassLoader cl = (ClassLoader) k.getClass().getMethod("getClassLoader").invoke(k);
+                Class<?> ac = i.className != null && !i.className.isEmpty() ? Class.forName(i.className, true, cl) : android.app.Application.class;
+                android.app.Application a = android.app.Instrumentation.newApplication(ac.asSubclass(android.app.Application.class), c);
+                o.invoke(c, a);
+                // (this list also keeps `k`, which the thread itself holds only weakly)
+                java.lang.reflect.Field l = ActivityThread.class.getDeclaredField("mAllApplications");
+                l.setAccessible(true);
+                ((java.util.ArrayList<android.app.Application>) l.get(thread)).add(a);
+                f.set(k, a);
+                a.onCreate();
+            }
+        } catch (Throwable e) { android.util.Log.w("tinydroid", "a page of " + i.packageName, e); }
+        finally {
+            synchronized (MAKING) { MAKING.remove(i.packageName); MAKING.notifyAll(); run = WAITING.remove(i.packageName); }
+        }
+        if (run != null) for (Runnable r : run) try { r.run(); } catch (Throwable e) { android.util.Log.w("tinydroid", "after page of " + i.packageName, e); }
     }
 
     /** Opens the app, or the home screen if that is not possible: then it says why. */

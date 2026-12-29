@@ -70,6 +70,7 @@ impl Agent {
                 "push_file" => self.push_file(m, v),
                 "pull_file" => self.pull_file(m, v),
                 "current_activity" => Ok(json!({"package": m.vm.ext.fw.pkg})),
+                "threads" => Ok(json!({"text": m.vm.dump_threads()})),
                 "rotate" => { m.turn(&s(v, "orientation").unwrap_or_default()); Ok(json!({})) },
                 _ => Err(format!("unknown op: {op}")),
             }

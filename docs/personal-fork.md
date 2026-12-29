@@ -89,26 +89,71 @@ Tools:
 | `wait`, `wait_for_text`, `wait_for_app` | Waiting helpers for agents |
 
 The HTTP API itself (used by the bridge) is `POST http://127.0.0.1:8765/api` with a JSON body
-such as `{"op":"tap","x":360,"y":640}`; `GET /health` answers.
+such as `{"op":"tap","x":360,"y":640}`; `GET /health` answers. For debugging, an `info`/`ping`
+request returns the screen size/package, and `{"op":"threads"}` returns a Java thread dump.
+Set `TINYDROID_AGENT_EVENTS=1` before starting Tinydroid to also log UI events and
+`start`/`finish`/`leave`/package/signature details to stderr.
 
 ## Google Play services and the Play Store
 
-This is a work in progress in the fork. Official GMS/GSF/Play Store APKs for Android 11
-(API 30) are kept outside the repository (for example under `/tmp/google_apis-30/` or a folder
-the user supplies). They must not be committed, and the fork does not redistribute them.
+Official GMS/GSF/Play Store APKs are read from an official Android 11 emulator system image
+and are **not** committed or redistributed. The tested pairing is the ARM64 Android 11
+(API 30) `google_apis_playstore` image (`arm64-v8a-30_r10-linux.zip`):
 
-The upstream runtime is one process and one app at a time, with no Binder between processes;
-GMS and the Play Store need several processes and services that stay alive while another app is
-open. Any work here keeps that reality in mind and records what is required for the device in
-this document when it is implemented.
+- `com.google.android.gms` 20.18.17 (`PrebuiltGmsCore.apk`)
+- `com.google.android.gsf` (`GoogleServicesFramework.apk`)
+- `com.android.vending` 23.0.21 (`Phonesky.apk`)
+
+The GMS versionCode is patched from 201817019 to 202390000 because Play Store 23.0.21 checks
+that GMS is at least 202390000. The APK signing block is left untouched, so the Google
+certificate (`f0fd6c5b...`, the same as Play Store) is still reported by PackageManager.
+Do not mix the Android 12 (API 31) image's GMS 21.42 (`7ce83c1b...`): it needs API 31
+`SdkExtensions` methods and the old verifier embedded in GSF/Play Store rejects its certificate.
+
+Prepare a data folder and install the three packages (needs `debugfs` from `e2fsprogs`):
+
+```bash
+curl -fL -o playstore-30.zip \
+  https://dl.google.com/android/repository/sys-img/google_apis_playstore/arm64-v8a-30_r10-linux.zip
+python3 tools/gms-setup.py --image playstore-30.zip --data /root/td-gms
+target/quick/tinydroid --data /root/td-gms --net --no-stats --agent 8765
+```
+
+How it works in this single-process runtime:
+
+- `Pm.FRIENDS` (`com.google.android.gms`, `com.google.android.gsf`) are loaded beside the
+  foreground app. Play Store is the foreground app; GMS/GSF Application objects are created
+  from their real manifest classes by `Boot.beside` (on demand, serialized per package) and
+  their activities, services, receivers and providers are resolved and run in the same process.
+- `Pm` maps friend components, permissions, GSF/GMS providers and package lookups into the
+  process; `Am` starts friend services, binds providers (`gservices`, fonts, ...) with their own
+  package context and defers broadcasts while a friend Application is still being created.
+- Trusted Google packages may write settings; `getSerial` returns `Build.UNKNOWN` for them;
+  a stub `rollback` service avoids Play Store's "Android is missing rollback service" crash.
+- `Compat.java` supplies the disabled compat changes for each target SDK to `bindApplication`.
+- The Play Store sign-in flow reaches GMS `PreAddAccountActivity`/`MinuteMaidActivity` and renders
+  `accounts.google.com/v3/signin/identifier` in WebView. Automated tests have not completed an
+  actual account login, Play Store app install, or third-party Google Sign-In because they
+  need real Google credentials/2FA.
+
+WebView pages need Chrome/Chromium on the Linux machine. When running Tinydroid as root
+(for example the root user of WSL2), Chrome refuses to start without `--no-sandbox`; either
+run Tinydroid as a normal user or point `TINYDROID_BROWSER` at a wrapper script:
+
+```sh
+#!/bin/sh
+exec /opt/google/chrome/chrome --no-sandbox "$@"
+```
 
 ## Known limitations
 
 - One device per computer, as upstream. In Docker, pass `-v /dev/full:/dev/full` for the lock.
 - Installing/uninstalling/clearing the current app or refreshing the home screen replaces the
   process; MCP calls retry connections for a few seconds.
-- WebView pages need Chrome/Chromium on the Linux machine; Play Store sign-in will need it.
-- `ui_dump` is empty for apps that draw their whole screen without accessibility nodes; use
-  `screenshot` with a vision-capable agent then.
+- WebView pages need Chrome/Chromium on the Linux machine, and Play Store sign-in needs a
+  Google account and 2FA.
+- GMS/GSF are co-resident approximations, not separate Android processes: services declared
+  for other processes are not bound, providers of friends run in the foreground process, and
+  all packages share one uid. Some Google features may still expect real multi-process Binder.
 - Play Integrity, banking/DRM checks and apps that reject uncertified devices are not solved by
   making GMS run; those are separate limitations.

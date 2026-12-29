@@ -135,6 +135,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     /** Let the app save itself, then hand the screen to somebody else. */
     void leave(String cmd) {
         if (leaving != null) return;
+        if (System.getenv("TINYDROID_AGENT_EVENTS") != null) Log.i("tinydroid", "leave " + cmd);
         // tests go on when nothing is on the screen, or the home screen would be
         if (Probe.now != null) { if (!away && top() != null) { away = true; if (pausing == null) next(); } return; }
         synchronized (this) {
@@ -411,11 +412,12 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         if (r != null && r.activityInfo.name.equals(Pm.WHICH)) return start(Share.which(i, type), null, to, req, who, wish);
         if (r == null && i.getComponent() != null) r = Pm.get().someone(i, type, 0);
         if (r != null && (r.activityInfo.name.equals(Pm.WEB) || r.activityInfo.name.equals(Pm.PAGE))) r = null;
-        if (r == null || !r.activityInfo.packageName.equals(Pm.get().app.packageName)) {
+        if (System.getenv("TINYDROID_AGENT_EVENTS") != null) Log.i("tinydroid", "start " + i + " -> " + (r == null ? "null" : r.activityInfo.packageName + "/" + r.activityInfo.name));
+        if (r == null || !r.activityInfo.packageName.equals(Pm.get().app.packageName) && !Pm.friend(r.activityInfo.packageName)) {
             // somebody else's: that app takes over, this one is put away
             String n = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
             Apps.App a = r != null ? Apps.find(r.activityInfo.packageName) : n == null || n.equals(Pm.get().app.packageName) ? null : Apps.find(n);
-            if (a != null && !(r != null && Store.ours(r.activityInfo.name))) { i = new Intent(i); if (r != null) i.setComponent(new ComponentName(a.pkg, r.activityInfo.name)); leave("open " + a.file + " " + i.toUri(Intent.URI_INTENT_SCHEME)); return 0; }
+            if (a != null && !(r != null && Store.ours(r.activityInfo.name))) { if (System.getenv("TINYDROID_AGENT_EVENTS") != null) Log.i("tinydroid", "start leaves for " + a.pkg); i = new Intent(i); if (r != null) i.setComponent(new ComponentName(a.pkg, r.activityInfo.name)); leave("open " + a.file + " " + i.toUri(Intent.URI_INTENT_SCHEME)); return 0; }
         }
         if (r == null && i.getComponent() == null && i.getPackage() == null && Share.takes(i)) return start(Share.sheet(i), null, to, req, who, wish);
         android.net.Uri g = r == null || r.activityInfo.name.equals("tinydroid.Install") ? Install.play(i) : null;
@@ -631,6 +633,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     public synchronized boolean finishActivity(IBinder t, int code, Intent data, int task) {
         Act a = of(t);
         if (a == null || a.finishing) return a != null;
+        if (System.getenv("TINYDROID_AGENT_EVENTS") != null) Log.i("tinydroid", "finish " + a.info.name + " code=" + code + " -> " + (a.to == null ? "none" : a.to.info.name) + " req=" + a.req + " state=" + a.state);
         a.finishing = true;
         if (a.to != null) result(a.to, a.req, code, data, a.who);
         // a page of ours only brings an answer from another process

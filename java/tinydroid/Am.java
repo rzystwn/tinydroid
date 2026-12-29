@@ -44,7 +44,7 @@ public abstract class Am extends IActivityManager.Stub {
             core.putString("time_12_24", Boot.hours());
             core.putInt("debug_view_attributes", 0);
             t.bindApplication(ai.processName, ai, ProviderInfoList.fromList(pm.providers()), test == null ? null : test.name, null, test == null ? null : test.args, test, test == null ? null : Sys.implement(Probe.Hand.class), 0, false, false, false, false,
-                new Configuration(Boot.config()), compat(), null, core, "unknown", null, null, new long[0]);
+                new Configuration(Boot.config()), compat(), null, core, "unknown", null, null, Compat.disabled(ai.targetSdkVersion));
         } catch (RemoteException e) { throw new RuntimeException(e); }
         Boot.clock();
         Setelan.moved();
@@ -122,8 +122,9 @@ public abstract class Am extends IActivityManager.Stub {
     }
     private void give(ResolveInfo r, Intent i, int code, String data, Bundle ex, boolean turns) throws RemoteException {
         Intent j = new Intent(i); j.setComponent(new ComponentName(r.activityInfo.packageName, r.activityInfo.name));
-        Boot.beside(r.activityInfo.applicationInfo);
-        app.scheduleReceiver(j, r.activityInfo, compat(), code, data, ex, turns, 0, PROC_TOP);
+        ActivityInfo info = r.activityInfo;
+        Boot.beside(info.applicationInfo);
+        Boot.whenReady(info.packageName, () -> { try { app.scheduleReceiver(j, info, compat(), code, data, ex, turns, 0, PROC_TOP); } catch (RemoteException e) { Log.w("tinydroid", "broadcast", e); } });
     }
     /** A broadcast that goes from one to the next */
     private static class Turn { Intent i; int code, n; String data; Bundle ex; IIntentReceiver done; final ArrayList<Object> rest = new ArrayList<>(); IBinder who; }
@@ -212,6 +213,9 @@ public abstract class Am extends IActivityManager.Stub {
             ServiceInfo x = find(i, type);
             if (x == null) return null;
             ComponentName n = new ComponentName(x.packageName, x.name);
+            // Making an Application can start services of its own: never under the lock of the services.
+            Boot.beside(x.applicationInfo);
+            if (Boot.beingMade(x.packageName)) { Log.i("tinydroid", "service of a package still starting: " + n.flattenToShortString()); return null; }
             synchronized (svcs) { if (!Pm.main(x.processName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
             synchronized (svcs) {
                 Svc s = svc(x);
@@ -260,9 +264,15 @@ public abstract class Am extends IActivityManager.Stub {
         try {
             ServiceInfo x = find(i, type);
             if (x == null) return 0;
+            // A bound service of another process cannot run here: some expect the Application and
+            // state of that process (Google Play's instant-app installer crashed in the main one).
+            if (!Pm.main(x.processName)) { Log.i("tinydroid", "service of a second process not bound: " + x.name + " in " + x.processName); return 0; }
             ComponentName n = new ComponentName(x.packageName, x.name);
             Say said = null;
             Svc s; Bind b;
+            // Making an Application can start services of its own: never under the lock of the services.
+            Boot.beside(x.applicationInfo);
+            if (Boot.beingMade(x.packageName)) { Log.i("tinydroid", "service of a package still starting: " + n.flattenToShortString()); return 0; }
             synchronized (svcs) {
             s = svcs.get(n);
             // it should run in another process by now, and here is somebody who wants to talk to it only if it does
@@ -325,8 +335,33 @@ public abstract class Am extends IActivityManager.Stub {
         if (p == null) return null;
         ContentProviderHolder h = new ContentProviderHolder(p);
         if (Store.ours(p.name)) h.provider = Store.provider(auth);
+        else if (Pm.friend(p.packageName)) { ContentProvider fp = friendProvider(p); if (fp != null) h.provider = fp.getIContentProvider(); }
         h.noReleaseNeeded = true;
         return h;
+    }
+    private final HashMap<String, ContentProvider> friendProviders = new HashMap<>();
+    /** A provider of a friend package (gservices, fonts, ...) runs here with its own package's context. */
+    private ContentProvider friendProvider(ProviderInfo p) {
+        synchronized (friendProviders) {
+            ContentProvider cp = friendProviders.get(p.authority);
+            if (cp != null) return cp;
+            try {
+                Boot.beside(p.applicationInfo);
+                Object k = Boot.thread.getPackageInfoNoCheck(p.applicationInfo, compat());
+                Class<?> x = Class.forName("android.app.ContextImpl");
+                java.lang.reflect.Method m = x.getDeclaredMethod("createAppContext", android.app.ActivityThread.class, k.getClass()), o = x.getDeclaredMethod("setOuterContext", android.content.Context.class);
+                m.setAccessible(true); o.setAccessible(true);
+                android.content.Context c = (android.content.Context) m.invoke(null, Boot.thread, k);
+                ClassLoader cl = (ClassLoader) k.getClass().getMethod("getClassLoader").invoke(k);
+                cp = (ContentProvider) Class.forName(p.name, true, cl).getDeclaredConstructor().newInstance();
+                cp.attachInfo(c, p);
+                friendProviders.put(p.authority, cp);
+                return cp;
+            } catch (Throwable e) {
+                Log.w("tinydroid", "provider " + p.name + " of " + p.packageName, e);
+                return null;
+            }
+        }
     }
     /** The resolver asks here for providers that are not in use yet. */
     public String getProviderMimeType(android.net.Uri u, int user) { try (ContentProviderClient c = Boot.thread.getApplication().getContentResolver().acquireContentProviderClient(u)) { return c == null ? null : c.getType(u); } catch (RemoteException e) { return null; } }

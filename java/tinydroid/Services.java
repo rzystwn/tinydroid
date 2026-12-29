@@ -103,6 +103,7 @@ public final class Services {
             case "device_identifiers": return Sys.implement(Small.Serial.class);
             case "account": return Accounts.get();
             case "webviewupdate": return Sys.implement(Web.Update.class);
+            case "rollback": return Small.rollback();
         }
         for (int i = 0; i < AUTO.length; i += 2) {
             if (!AUTO[i].equals(name)) continue;

@@ -21,6 +21,25 @@ import java.util.*;
 
 /** Services that have hardware behind them on some phones; here they say that there is none. */
 final class Small {
+    /** No update is ever rolled back here, and asking for what could be is answered with nothing. */
+    static IBinder rollback() {
+        try {
+            Class<?> i = Class.forName("android.content.rollback.IRollbackManager");
+            Object p = java.lang.reflect.Proxy.newProxyInstance(i.getClassLoader(), new Class<?>[] { i }, (proxy, m, args) -> {
+                Class<?> r = m.getReturnType();
+                if (r == void.class) return null;
+                if (List.class.isAssignableFrom(r)) return new ArrayList<>();
+                if (r == boolean.class) return false;
+                if (r == int.class) return 0;
+                if (r == long.class) return 0L;
+                return null;
+            });
+            return new android.os.Binder() {
+                @Override public android.os.IInterface queryLocalInterface(String d) { return i.getName().equals(d) ? (android.os.IInterface) p : null; }
+                @Override public String getInterfaceDescriptor() { return i.getName(); }
+            };
+        } catch (Throwable e) { return null; }
+    }
     public abstract static class Auth extends IAuthService.Stub {
         public int canAuthenticate(String pkg, int user, int kinds) { return BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE; }
         /** Whoever asks for a finger all the same hears it, too, instead of waiting for ever. */
@@ -67,7 +86,7 @@ final class Small {
     public abstract static class Serial extends IDeviceIdentifiersPolicyService.Stub {
         public String getSerial() { return getSerialForPackage(Pm.get().app.packageName, null); }
         public String getSerialForPackage(String pkg, String feature) {
-            if (Pm.get().app.applicationInfo.targetSdkVersion < Build.VERSION_CODES.Q && Pm.get().perm("android.permission.READ_PHONE_STATE", pkg) == 0) return Build.UNKNOWN;
+            if (Pm.trusted(pkg) || (Pm.get().app.applicationInfo.targetSdkVersion < Build.VERSION_CODES.Q && Pm.get().perm("android.permission.READ_PHONE_STATE", pkg) == 0)) return Build.UNKNOWN;
             throw new SecurityException("getSerial: The user " + Binder.getCallingUid() + " does not meet the requirements to access device identifiers.");
         }
     }

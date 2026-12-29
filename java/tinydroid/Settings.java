@@ -58,7 +58,7 @@ public abstract class Settings extends Binder implements IContentProvider {
     }
     /** An app may change what concerns the user if it was told so, and nothing of the system. */
     private static void may(String table, String pkg, String k) {
-        if (Binder.getCallingUid() < 10000 || Probe.may("android.permission.WRITE_SECURE_SETTINGS") || Pm.grants(pkg).contains("android.permission.WRITE_SECURE_SETTINGS")) return;
+        if (Binder.getCallingUid() < 10000 || Pm.trusted(pkg) || Probe.may("android.permission.WRITE_SECURE_SETTINGS") || Pm.grants(pkg).contains("android.permission.WRITE_SECURE_SETTINGS")) return;
         if (!table.equals("system")) throw new SecurityException("Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS");
         int m = Ops.get().mode(AppOpsManager.OP_WRITE_SETTINGS, pkg);
         if (m != AppOpsManager.MODE_ALLOWED && (m != AppOpsManager.MODE_DEFAULT || Pm.get().perm("android.permission.WRITE_SETTINGS", pkg) != 0)) throw new SecurityException(pkg + " was not granted  this permission: android.permission.WRITE_SETTINGS.");

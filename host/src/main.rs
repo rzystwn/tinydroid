@@ -549,6 +549,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             link::turn(&mut m, &o.data);
             one::look(&mut m);
             for e in m.events() {
+                if std::env::var_os("TINYDROID_AGENT_EVENTS").is_some() { eprintln!("event {e:?}"); }
                 let to = match e {
                     Event::Home => String::new(), Event::Open(x) => x, Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); continue; }
                     Event::Drawn(_) => { fell(&mut m, None); continue; }
