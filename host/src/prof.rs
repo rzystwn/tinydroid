@@ -8,7 +8,7 @@ extern "C" { fn backtrace(b: *mut *mut std::ffi::c_void, n: i32) -> i32; fn back
 pub struct Prof;
 /// The allocator of the system, which believes whatever it is told, behind one that does not
 #[allow(non_upper_case_globals)]
-static System: crate::big::Big<Strict<std::alloc::System>> = crate::big::Big(Strict { inner: std::alloc::System, sys: Sys { on: || unsafe { let v = libc::getenv(c"TINYDROID_STRICT_HEAP".as_ptr()); let y = !v.is_null(); if y && *v != b's' as _ { let s = "strict heap\n"; libc::write(2, s.as_ptr() as *const _, s.len()); } y }, end: |s| unsafe {
+static System: crate::big::Big<Strict<std::alloc::System>> = crate::big::Big(Strict { inner: std::alloc::System, sys: Sys { on: || unsafe { let v = libc::getenv(c"TINYDROID_STRICT_HEAP".as_ptr()); let y = !v.is_null(); if y && *v != b's' as i8 { let s = "strict heap\n"; libc::write(2, s.as_ptr() as *const _, s.len()); } y }, end: |s| unsafe {
     libc::write(2, s.as_ptr() as *const _, s.len());
     let mut b = [std::ptr::null_mut(); 32];
     let n = backtrace(b.as_mut_ptr(), 32);

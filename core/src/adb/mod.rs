@@ -30,7 +30,7 @@ pub const HELP: &str = "bantuan";
 #[derive(Default)]
 pub struct Side { pub log: log::Ring, pub said: Vec<(u32, i32, String, String)>, /* what apps have started */ pub jobs: Vec<exec::Proc> }
 
-pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, next: Cell<u32>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize> }
+pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, next: Cell<u32>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the personal fork's agent shell is root */ root: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize> }
 #[derive(Clone)]
 pub struct Cx(Rc<Shared>);
 #[allow(clippy::mut_from_ref)]
@@ -41,7 +41,7 @@ impl Cx {
     /// Does an app run this, and not somebody at the other end of adb?
     pub fn app(&self) -> bool { self.0.own.borrow().is_some() && !self.0.shell.get() }
     /// Whom a new shell belongs to: the app that starts it, or adb
-    pub fn uid(&self) -> u32 { if self.app() { self.vm().ext.uid() } else { SHELL } }
+    pub fn uid(&self) -> u32 { if self.0.root.get() { ROOT } else if self.app() { self.vm().ext.uid() } else { SHELL } }
     /// This is done by the system and not by whoever has the shell: files that are closed to him are open for it.
     pub fn system<T>(&self, f: impl FnOnce(&mut Vm) -> T) -> T { let w = self.vm().ext.files.watch.clone(); let was = w.shell.replace(false); let r = f(self.vm()); w.shell.set(was); r }
     /// `run-as`: all of this is done in the name of an app.
@@ -163,7 +163,7 @@ pub struct Conn { cx: Cx, pub out: Vec<u8>, head: Vec<u8>, left: usize, cmd: (u3
 
 impl Conn {
     pub fn new() -> Conn {
-        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), next: Cell::new(0), leaving: Cell::new(false), shell: Cell::new(false), follow: Default::default(), lot: Cell::new(0) };
+        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), next: Cell::new(0), leaving: Cell::new(false), shell: Cell::new(false), root: Cell::new(false), follow: Default::default(), lot: Cell::new(0) };
         Conn { cx: Cx(Rc::new(s)), out: vec![], head: vec![], left: 0, cmd: (0, 0, 0), body: vec![], up: false, ver: VERSION, max: 4096, streams: vec![], last: 0, later: vec![], rev: vec![], dead: false }
     }
     /// A connection that another process has made. `s` comes from `state`.
@@ -350,17 +350,25 @@ impl Conn {
 impl Default for Conn { fn default() -> Conn { Conn::new() } }
 
 /// A shell for whoever sits at this computer: the console of the program. One session, without a protocol.
-pub struct Console { cx: Cx, rx: Rc<Pipe>, tx: Rc<Pipe>, job: Option<Job> }
+pub struct Console { cx: Cx, rx: Rc<Pipe>, tx: Rc<Pipe>, job: Option<Job>, one: Option<String>, root: bool }
 impl Console {
-    pub fn new() -> Console { Console { cx: Conn::new().cx, rx: Default::default(), tx: Default::default(), job: None } }
+    pub fn new() -> Console { Console { cx: Conn::new().cx, rx: Default::default(), tx: Default::default(), job: None, one: None, root: false } }
+    /// One command in a shell of its own, without a prompt: for the agent's shell and view dumps.
+    pub fn command(cmd: String) -> Console { Console { cx: Conn::new().cx, rx: Default::default(), tx: Default::default(), job: None, one: Some(cmd), root: false } }
+    /// The same as root (uid 0): for the personal fork's agent.
+    pub fn command_root(cmd: String) -> Console { Console { cx: Conn::new().cx, rx: Default::default(), tx: Default::default(), job: None, one: Some(cmd), root: true } }
     /// Keys
     pub fn feed(&mut self, d: &[u8]) { self.rx.q.borrow_mut().extend(d); }
     /// Returns when to come back, in ns from now, what there is to print, and whether somebody has typed `exit`.
     pub fn run(&mut self, m: &mut Machine) -> (u64, Vec<u8>, bool) {
         self.cx.0.m.set(m);
+        self.cx.0.root.set(self.root);
+        m.vm.ext.files.watch.root.set(self.root);
         m.vm.ext.files.watch.shell.set(true);
         let r = self.run_(m);
         m.vm.ext.files.watch.shell.set(false);
+        m.vm.ext.files.watch.root.set(false);
+        self.cx.0.root.set(false);
         r
     }
     fn run_(&mut self, m: &mut Machine) -> (u64, Vec<u8>, bool) {
@@ -369,7 +377,14 @@ impl Console {
         for _ in 0..16 {
             self.cx.0.moved.set(false);
             self.cx.0.wake.set(u64::MAX);
-            if self.job.is_none() { let c = self.cx.clone(); let (rx, tx) = (self.rx.clone(), self.tx.clone()); self.job = Some(Box::pin(async move { sh::session(c, &["TERM=xterm".into()], "", rx, tx).await })); }
+            if self.job.is_none() {
+                let c = self.cx.clone(); let (rx, tx) = (self.rx.clone(), self.tx.clone());
+                if let Some(cmd) = self.one.take() {
+                    self.job = Some(Box::pin(async move { sh::session(c, &["raw".into()], &cmd, rx, tx).await }));
+                } else {
+                    self.job = Some(Box::pin(async move { sh::session(c, &["TERM=xterm".into()], "", rx, tx).await }));
+                }
+            }
             if let Some(j) = &mut self.job { if j.as_mut().poll(&mut w).is_ready() { self.job = None; out.extend(self.tx.q.borrow_mut().drain(..)); return (u64::MAX, out, true); } }
             out.extend(self.tx.q.borrow_mut().drain(..));
             for fd in self.cx.0.shut.take() { let _ = m.vm.ext.files.close(fd); }

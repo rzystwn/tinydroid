@@ -111,6 +111,8 @@ pub struct Watch {
     cookie: Cell<u32>,
     /// what is done now is done by the shell, and maybe in the name of an app (`run-as`)
     pub shell: Cell<bool>,
+    /// the personal fork's agent shell has root and sees everything
+    pub root: Cell<bool>,
     pub user: RefCell<Option<String>>,
     /// the app that runs
     pub who: RefCell<String>,
@@ -127,7 +129,7 @@ impl Watch {
     /// Is this path closed to whoever asks? The app that runs is alone in its process and has what a phone would let it have. The shell is the user of that name:
     /// what apps keep, and what the system keeps, belongs to others. `list`: what is in this folder; `write`: something is to change
     pub fn barred(&self, p: &str, list: bool, write: bool) -> bool {
-        if !self.shell.get() || !p.contains("data") { return false; }
+        if self.root.get() || !self.shell.get() || !p.contains("data") { return false; }
         let p = canon(p);
         if !within(&p, "/data") { return false; }
         let user = self.user.borrow();
@@ -140,7 +142,7 @@ impl Watch {
     }
 }
 impl Default for Watch {
-    fn default() -> Watch { Watch { ears: Default::default(), on: Cell::new(false), rang: Cell::new(false), cookie: Cell::new(0), shell: Cell::new(false), user: Default::default(), who: Default::default(), eager: Cell::new(false), ring: Cell::new(u64::MAX), seen: RefCell::new(Seen { list: vec![], at: BTreeMap::new(), saved: 0, wrote: 0, signed: false, lost: true }), held: Default::default(), now: Cell::new(0), due: Cell::new(u64::MAX) } }
+    fn default() -> Watch { Watch { ears: Default::default(), on: Cell::new(false), rang: Cell::new(false), cookie: Cell::new(0), shell: Cell::new(false), root: Cell::new(false), user: Default::default(), who: Default::default(), eager: Cell::new(false), ring: Cell::new(u64::MAX), seen: RefCell::new(Seen { list: vec![], at: BTreeMap::new(), saved: 0, wrote: 0, signed: false, lost: true }), held: Default::default(), now: Cell::new(0), due: Cell::new(u64::MAX) } }
 }
 const SHARED: &str = "/storage/emulated/0/";
 /// Does the media store want to know of it? What lies in the folders of single apps is nobody else's business.

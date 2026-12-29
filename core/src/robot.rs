@@ -10,13 +10,14 @@ use crate::vm::Vm;
 const HOME: (&str, &str) = ("id.tinydroid.home", "/system/app/home.apk");
 /// Called once, when it is known which app this process is for: its name and its file.
 pub fn begin(vm: &mut Vm, pkg: &str, apk: &str) { vm.ext.fw.robot = may(vm, pkg, apk); }
-/// May a program use this app, which may not be the one in front?
-pub fn may(vm: &mut Vm, pkg: &str, apk: &str) -> bool { (pkg, apk) == HOME || debuggable(vm, apk) }
+/// May a program use this app, which may not be the one in front? In this personal fork every app may be
+/// controlled by the agent and scripts; the upstream restriction to debuggable apps is lifted.
+pub fn may(_vm: &mut Vm, pkg: &str, apk: &str) -> bool { let _ = (pkg, apk); true }
 pub fn why(pkg: &str) -> String { format!("{pkg} is not debuggable. Tinydroid automates only apps under development.") }
 /// Why not, in one line; None if it may
 pub fn refused(vm: &Vm) -> Option<String> {
     let f = &vm.ext.fw;
-    if f.robot { None } else if f.pkg.is_empty() { Some("the device is still starting".into()) } else { Some(why(&f.pkg)) }
+    if f.robot || f.pkg.is_empty() { None } else { Some(why(&f.pkg)) }
 }
 /// The hands of a program: whoever has them was asked.
 pub struct Robot<'a>(&'a mut Machine);

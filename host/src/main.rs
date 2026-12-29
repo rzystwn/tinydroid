@@ -13,6 +13,7 @@ mod ahead;
 mod parts;
 mod prog;
 mod adb;
+mod agent;
 mod big;
 mod cold;
 mod console;
@@ -202,12 +203,13 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --landscape      hold the device lying, for apps that do not mind
   --link ADDRESS   from the browser of this computer: an address for an app that waits for one (always the last option)
   --console        a shell of the device, for commands such as fps, laju, game, putar, pm, am, input (bantuan lists them)
+  --agent [PORT]   headless local control API on 127.0.0.1 (default 8765), used by tools/mcp/tinydroid_mcp.py
   --size WxH --dpi N --locale id-ID --565
   --sys DIR --data DIR     system image and storage
   --script \"...\"  headless: wait ms; tap x y; swipe x y x y ms; key n; text s; rotate 0|1; shot f.png; mem.
                    What touches or reads an app (tap, swipe, key, text ...) works for apps under development (android:debuggable)
   --log 2..7       least important message to print";
-struct Opt { link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<u32>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool }
+struct Opt { link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<u32>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool, agent: Option<u16> }
 /// The kinds of --trace, by name
 fn traces(v: &str) -> u32 { v.split(',').map(|t| match t { "class" => T_CLASS, "call" => T_CALL, "exc" => T_EXC, "native" => T_NATIVE, "gc" => T_GC, "thread" => T_THREAD, "jni" => T_JNI, "svc" => T_SVC, "step" => T_STEP, "slow" => T_SLOW, _ => 0 }).fold(0, |x, y| x | y) }
 fn main() {
@@ -219,7 +221,7 @@ fn main() {
     if std::env::var("TINYDROID_HEAP").is_ok() { prof::begin(); }
     #[cfg(feature = "trace")]
     if std::env::var_os("TINYDROID_USED").is_some() { tinydroid_core::dex::used::ON.store(true, std::sync::atomic::Ordering::Relaxed); }
-    let mut o = Opt { link: None, speaks: None, console: false, #[cfg(windows)] window: true, #[cfg(windows)] from: 0, #[cfg(windows)] died: None, #[cfg(windows)] rose: None, nopack: false, program: false, adb: None, afds: None, serve: None, fds: None, proxy: None, apk: String::new(), apps: vec![], open: None, age: 0., share: String::new(), script: "wait 3000; shot /tmp/shot.png; mem".into(), cfg: Config::default(), trace: 0, sys: String::new(), data: String::new(), dex: String::new(), quiet: 4, stats: false };
+    let mut o = Opt { link: None, speaks: None, console: false, #[cfg(windows)] window: true, #[cfg(windows)] from: 0, #[cfg(windows)] died: None, #[cfg(windows)] rose: None, nopack: false, program: false, adb: None, afds: None, serve: None, fds: None, proxy: None, apk: String::new(), apps: vec![], open: None, age: 0., share: String::new(), script: "wait 3000; shot /tmp/shot.png; mem".into(), cfg: Config::default(), trace: 0, sys: String::new(), data: String::new(), dex: String::new(), quiet: 4, stats: false, agent: None };
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     let mut raw: Vec<String> = vec![];
@@ -237,6 +239,7 @@ fn main() {
             "--no-jit" => { jit = false; i -= 1; }
             "--safe-writes" => { disk::SAFE.store(true, std::sync::atomic::Ordering::Relaxed); i -= 1; }
             "--adb" => match v.parse() { Ok(p) => o.adb = Some(p), Err(_) => { o.adb = Some(5555); i -= 1; } },
+            "--agent" => match v.parse() { Ok(p) => o.agent = Some(p), Err(_) => { o.agent = Some(8765); i -= 1; } },
             "--no-adb" => { noadb = true; i -= 1; }
             "--adb-fds" => o.afds = Some(v),
             #[cfg(windows)]
@@ -300,7 +303,7 @@ fn main() {
         tinydroid_core::lang::speak(&language(&o));
         if let Some(d) = pick { std::process::exit(os::window::helper(&d, o.from, &o.apps)); }
         if let Some(d) = probe { std::process::exit(os::check::probe(&d)); }
-        o.window = o.serve.is_none() && raw.is_empty() && !o.program && !a.iter().any(|x| x == "--script");
+        o.window = o.serve.is_none() && raw.is_empty() && !o.program && o.agent.is_none() && !a.iter().any(|x| x == "--script");
         if !o.window { os::console(); } else { o.cfg.net = !off; if o.adb.is_none() { o.adb = Some(5555); } }
     }
     if noadb { o.adb = None; }
@@ -467,6 +470,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     let kept = o.afds.as_deref().and_then(|k| adb::Adb::resume(k, &mut m));
     let mut adb: Option<adb::Adb> = kept.or_else(|| { let p = o.adb?; match adb::Adb::new(p, &mut m) { Ok(a) => { if o.age == 0. { adb::Adb::hello(p); } Some(a) } Err(e) => { eprintln!("{e}"); None } } });
     m.open(&guest)?;
+    let mut agent = match o.agent { Some(p) => Some(agent::Agent::new(p, &o.data, &o.sys)?), None => None };
     let cmds: Vec<String> = o.script.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).flat_map(roam::parts).collect();
     let at = std::cell::Cell::new(0usize);
     #[cfg(windows)]
@@ -524,6 +528,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             { let mut s = sound.borrow_mut(); s.on = w.borrow().listening(); if s.pcm.len() >= 960 || !s.on { if s.on { w.borrow_mut().hear(&s.pcm); } s.pcm.clear(); } }
             let now = std::time::Instant::now();
             if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w.borrow_mut().tell(&format!("mem {}{}", tr!("{0} MB RAM, {1} MB of it can't be released", (s.0 + 512) >> 10, (s.2 + 512) >> 10), if web == 0 { String::new() } else { format!("; {}", tr!("browser for web pages: {0} MB", (web + 512) >> 10)) })); }
+            let d = agent.as_mut().map_or(d, |a| d.min(a.pump(&mut m)));
             let d = adb.as_mut().map_or(d, |a| d.min(a.pump(&mut m)));
             let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
             if d > 0 {
@@ -531,7 +536,35 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
                 let mut l = adb.as_ref().map_or(vec![], |a| a.socks());
                 #[cfg(unix)]
                 l.extend(talk.as_ref().and_then(|t| t.sock()));
-                w.borrow().sleep(d.min(1_000_000_000), l);
+                let nap = if agent.is_some() { d.min(20_000_000) } else { d.min(1_000_000_000) };
+                w.borrow().sleep(nap, l);
+            }
+        }
+    }
+    if let Some(mut ag) = agent {
+        // interactive on the control API only: no window, no page, the device stays up for the agent
+        let mut talk = if o.console { console::Talk::new(&mut m, 0) } else { None };
+        loop {
+            let mut d = m.step(8_000_000);
+            link::turn(&mut m, &o.data);
+            one::look(&mut m);
+            for e in m.events() {
+                let to = match e {
+                    Event::Home => String::new(), Event::Open(x) => x, Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); continue; }
+                    Event::Drawn(_) => { fell(&mut m, None); continue; }
+                    Event::Keyboard(_) => continue,
+                    Event::Other(s) if s.starts_with("reveal ") => { if let Some(p) = outside(&o.data, &o.share, &s[7..]) { println!("{p}"); } continue; }
+                    _ => continue,
+                };
+                become_(&to, "", t0.elapsed().as_secs_f64(), None, &mut m, &mut adb, &mut talk);
+            }
+            if m.vm.exit_code.is_some() { become_("", "", t0.elapsed().as_secs_f64(), None, &mut m, &mut adb, &mut talk); }
+            d = d.min(ag.pump(&mut m));
+            d = adb.as_mut().map_or(d, |a| d.min(a.pump(&mut m)));
+            d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
+            if d > 0 {
+                let ms = d.min(20_000_000);
+                match &adb { Some(a) => a.sleep(ms), None => os::sock::rest(ms) }
             }
         }
     }

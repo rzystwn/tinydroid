@@ -279,7 +279,7 @@ const KEYS: &str = "SOFT_LEFT=1 SOFT_RIGHT=2 HOME=3 BACK=4 CALL=5 ENDCALL=6 0=7 
 /// `run-as`: a shell in the name of an app, in its folder, if the app is under development
 pub async fn enter(sh: &Sh, p: &str) -> Result<Sh, String> {
     let cx = &sh.cx;
-    if sh.uid != SHELL { return Err("run-as: only 'shell' or 'root' users can run this program\n".into()); }
+    if sh.uid != SHELL && sh.uid != ROOT { return Err("run-as: only 'shell' or 'root' users can run this program\n".into()); }
     let Some(f) = apk(cx, p).await else { return Err(format!("run-as: unknown package: {p}\n")) };
     if !crate::robot::debuggable(cx.vm(), &f) { return Err(format!("run-as: package not debuggable: {p}\n")); }
     let mut s = sh.clone();
